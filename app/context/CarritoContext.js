@@ -29,7 +29,8 @@ export function CarritoProvider({ children }) {
   useEffect(() => {
     if (!cargado) return;
     try {
-      if (nombreCliente) localStorage.setItem('sumack_nombre', nombreCliente);
+      if (nombreCliente.trim()) localStorage.setItem('sumack_nombre', nombreCliente);
+      else localStorage.removeItem('sumack_nombre');
     } catch {}
   }, [nombreCliente, cargado]);
 

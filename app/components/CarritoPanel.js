@@ -9,10 +9,6 @@ export default function CarritoPanel() {
   const toast = useToast();
   const inputRef = useRef(null);
 
-  useEffect(() => {
-    if (abierto && !nombreCliente) setTimeout(() => inputRef.current?.focus(), 300);
-  }, [abierto]);
-
   if (!cargado) return null;
 
   function handleQuitar(itemId, nombre) {
@@ -57,7 +53,7 @@ export default function CarritoPanel() {
             {/* CAMPO NOMBRE */}
             <div className="carrito-nombre">
               <label htmlFor="carrito-nombre" className={nombreValido ? 'ok' : ''}>
-                {nombreValido ? '✓ Listo para pedir' : 'Tu nombre, para identificar tu pedido'}
+                {nombreValido ? `✓ Pedido a nombre de ${nombreCliente.trim()}` : 'Tu nombre (opcional)'}
               </label>
               <input
                 id="carrito-nombre"
@@ -122,14 +118,9 @@ export default function CarritoPanel() {
                   <span>Total</span>
                   <span>S/ {Number(total).toFixed(2)}</span>
                 </div>
-                {!nombreValido && (
-                  <p className="carrito-aviso">Escribe tu nombre arriba para confirmar el pedido</p>
-                )}
                 <a href="/checkout"
-                  aria-disabled={!nombreValido}
                   className="btn btn-solid btn-full"
                   onClick={e => {
-                    if (!nombreValido) { e.preventDefault(); inputRef.current?.focus(); return; }
                     if (typeof window !== 'undefined' && window.fbq) {
                       window.fbq('track', 'InitiateCheckout', {
                         content_ids: items.map(item => `${item.imagen?.split('/').slice(-2,-1)[0]}${item.color}${item.talla}`),

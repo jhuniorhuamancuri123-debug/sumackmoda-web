@@ -29,23 +29,15 @@ export default function CheckoutPage() {
     </div>
   );
 
-  if (!nombreCliente || nombreCliente.trim().length < 2) {
-    return (
-      <div className="estado-centro">
-        <h1>Falta tu nombre</h1>
-        <p>Lo necesitamos para identificar tu pedido en WhatsApp.</p>
-        <button onClick={() => router.back()} className="btn btn-linea" style={{ marginTop: '0.5rem' }}>
-          Volver y escribir mi nombre
-        </button>
-      </div>
-    );
-  }
+  const nombre = (nombreCliente || '').trim();
 
   function construirMensaje(tienda) {
     const envioSeleccionado = ENVIOS.find(e => e.id === envio);
     const fecha = new Date().toLocaleDateString('es-PE', { day:'2-digit', month:'long', year:'numeric' });
 
-    let msg = `👋 Hola, soy *${nombreCliente.trim()}* y me gustaría realizar el siguiente pedido:\n\n`;
+    let msg = nombre.length >= 2
+      ? `👋 Hola, soy *${nombre}* y me gustaría realizar el siguiente pedido:\n\n`
+      : `👋 Hola, me gustaría realizar el siguiente pedido:\n\n`;
     msg += `📋 *DETALLE DEL PEDIDO*\n`;
     msg += `━━━━━━━━━━━━━━━━━━━━\n`;
     items.forEach((item, i) => {
@@ -116,7 +108,7 @@ export default function CheckoutPage() {
           <span>Carrito</span><i aria-hidden="true" /><b>Revisión</b><i aria-hidden="true" /><span>WhatsApp</span>
         </div>
         <h1 className="t-display">Tu pedido</h1>
-        <p className="checkout-saludo">Hola {nombreCliente}, revisa tu pedido antes de enviarlo.</p>
+        <p className="checkout-saludo">{nombre.length >= 2 ? `Hola ${nombre}, revisa` : 'Revisa'} tu pedido antes de enviarlo.</p>
 
         {/* PRODUCTOS */}
         <div className="checkout-items">
