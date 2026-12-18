@@ -6,7 +6,10 @@
 //  Paso 2  Un solo botón "Analizar con IA" lee TODOS los mensajes a la vez:
 //          nombre, DNI/CE, celular, empresa, agencia Shalom (con opciones) y monto.
 //  Paso 3  La vendedora revisa/corrige. Mientras falte un dato obligatorio
-//          (nombre, DNI/CE, celular, agencia) NO se puede registrar.
+//          (nombre, DNI/CE, agencia) NO se puede registrar. El celular es
+//          opcional: si no hay, se registra e imprime "NO REGISTRADO".
+//          Si la agencia no es de Shalom (o no coincide con ninguna), se avisa
+//          y la vendedora la acepta con un clic.
 //  Paso 4  "Registrar e imprimir": guarda en el MISMO Google Sheet que
 //          /envios-registro y envía las etiquetas por WiFi a la PC de la tienda
 //          (servicio_impresion.py, http://IP:5003/imprimir-wifi), que las
@@ -35,6 +38,8 @@ function nuevoCliente() {
     textoDestino: "", observaciones: "", alternativas: [], confianza: "", advertencias: [],
     buscando: false, q: "", registro: null,
     agenciaConfirmada: false,      // obligatorio cuando la IA tiene confianza baja
+    agenciaLibre: false,           // Shalom sin coincidencia: se usa lo que escribió el cliente
+    agenciaLibreOk: false,         // la vendedora aceptó imprimir con agencia fuera de Shalom
     duplicados: [], dupConfirmado: false,
   };
 }
@@ -52,8 +57,15 @@ function datosDesdeIA(res) {
     textoDestino: d.textoDestino, observaciones: d.observaciones,
     alternativas: res.alternativas || [], confianza: res.confianza || "",
     advertencias: res.advertencias || [],
-    agenciaConfirmada: false, duplicados: [], dupConfirmado: false,
+    agenciaConfirmada: false, agenciaLibre: false, agenciaLibreOk: false, duplicados: [], dupConfirmado: false,
   };
+}
+
+const SIN_TELEFONO = "NO REGISTRADO";
+
+// ¿La agencia va como texto libre (no es una agencia de la lista de Shalom)?
+function agenciaEsLibre(c) {
+  return c.empresa !== "SHALOM" || (!c.agencia && c.agenciaLibre);
 }
 
 function leerGrupos() {
@@ -82,9 +94,13 @@ function faltantes(c, dupLote = 0) {
   const shalom = c.empresa === "SHALOM";
   if (c.nombre.trim().length < 3) f.push("nombre");
   if (c.dni.trim().length < 8) f.push("DNI/CE");
-  if (c.telefono.replace(/\D/g, "").length < 6) f.push("celular");   // sin reglas de formato
+  const dig = c.telefono.replace(/\D/g, "").length;                     // celular OPCIONAL
+  if (dig > 0 && dig < 6) f.push("celular");                            // solo si está incompleto
   if (!shalom && c.empresa.trim().length < 2) f.push("empresa");
-  if (shalom ? !c.agencia : c.agenciaOtra.trim().length < 3) f.push("agencia");
+  if (agenciaEsLibre(c)) {
+    if (c.agenciaOtra.trim().length < 3) f.push("agencia");
+    else if (!c.agenciaLibreOk) f.push("aceptar agencia fuera de Shalom");
+  } else if (!c.agencia) f.push("agencia");
   if (shalom && c.agencia && c.confianza === "baja" && !c.agenciaConfirmada) f.push("confirmar agencia");
   if ((c.duplicados.length || dupLote) && !c.dupConfirmado) f.push("confirmar posible duplicado");
   if (c.monto.trim() !== "" && (isNaN(parseFloat(c.monto)) || parseFloat(c.monto) <= 0)) f.push("monto válido");
@@ -251,23 +267,24 @@ export default function EnviosVentasClient() {
     for (const c of porRegistrar) {
       upd(c.key, { estado: "registrando", msg: "" });
       const shalom = c.empresa === "SHALOM";
+      const deLista = !agenciaEsLibre(c) && c.agencia;   // agencia de la lista de Shalom
       const payload = {
         fecha, hora,
         nombre: c.nombre.trim().toUpperCase(),
         dni: c.dni.trim(),
-        telefono: c.telefono.trim(),
+        telefono: c.telefono.trim() || SIN_TELEFONO,
         monto: c.monto.trim() ? "S/ " + parseFloat(c.monto).toFixed(2) : "",
         empresa: shalom ? "SHALOM" : c.empresa.trim().toUpperCase(),
-        agencia: shalom ? c.agencia.n : c.agenciaOtra.trim().toUpperCase(),
+        agencia: deLista ? c.agencia.n : c.agenciaOtra.trim().toUpperCase(),
         tienda: TIENDAS[tienda],
       };
       try {
         await fetch(SCRIPT_URL, { method: "POST", mode: "no-cors", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         const registro = {
           ...payload,
-          departamento: shalom ? c.agencia.dep : "",
-          provincia: shalom ? c.agencia.prov : "",
-          distrito: shalom ? c.agencia.dist : "",
+          departamento: deLista ? c.agencia.dep : "",
+          provincia: deLista ? c.agencia.prov : "",
+          distrito: deLista ? c.agencia.dist : "",
         };
         hechos.push(registro);
         upd(c.key, { estado: "registrado", msg: "Registrado " + hora, registro });
@@ -494,7 +511,7 @@ function ClienteCard({ c, n, dupLote, onChange, onQuitar }) {
   const err = (k) => falta.includes(k);
 
   function elegirAgencia(a) {
-    onChange({ agencia: a, buscando: false, q: "", confianza: "manual", agenciaConfirmada: true });
+    onChange({ agencia: a, buscando: false, q: "", confianza: "manual", agenciaConfirmada: true, agenciaLibre: false, agenciaLibreOk: false });
   }
 
   const badge = {
@@ -555,15 +572,15 @@ function ClienteCard({ c, n, dupLote, onChange, onQuitar }) {
               <Campo label="DNI / CE *" err={err("DNI/CE") && "Mínimo 8 dígitos"}>
                 <input className={"ev-input mono" + (err("DNI/CE") ? " bad" : "")} value={c.dni} inputMode="numeric" disabled={bloqueado} onChange={(e) => onChange({ dni: e.target.value.replace(/\s/g, "").toUpperCase() })} />
               </Campo>
-              <Campo label="Celular *" err={err("celular") && "Falta el número"}>
-                <input className={"ev-input mono" + (err("celular") ? " bad" : "")} value={c.telefono} inputMode="tel" maxLength={16} disabled={bloqueado} onChange={(e) => onChange({ telefono: e.target.value.replace(/[^\d+]/g, "") })} />
+              <Campo label="Celular (opcional)" err={err("celular") && "Número incompleto (o déjalo vacío)"}>
+                <input className={"ev-input mono" + (err("celular") ? " bad" : "")} value={c.telefono} inputMode="tel" maxLength={16} placeholder={SIN_TELEFONO} disabled={bloqueado} onChange={(e) => onChange({ telefono: e.target.value.replace(/[^\d+]/g, "") })} />
               </Campo>
             </div>
 
             <Campo label="Empresa de transporte *" err={err("empresa") && "Escribe la empresa"}>
               <div className="ev-seg">
-                <button className={shalom ? "on" : ""} disabled={bloqueado} onClick={() => onChange({ empresa: "SHALOM" })}>🚚 Shalom</button>
-                <button className={!shalom ? "on" : ""} disabled={bloqueado} onClick={() => shalom && onChange({ empresa: "" })}>📦 Otra</button>
+                <button className={shalom ? "on" : ""} disabled={bloqueado} onClick={() => onChange({ empresa: "SHALOM", agenciaLibreOk: false })}>🚚 Shalom</button>
+                <button className={!shalom ? "on" : ""} disabled={bloqueado} onClick={() => shalom && onChange({ empresa: "", agenciaLibreOk: false })}>📦 Otra</button>
               </div>
               {!shalom && <input className={"ev-input" + (err("empresa") ? " bad" : "")} placeholder="Ej: OLVA, MARVISUR…" value={c.empresa} disabled={bloqueado} onChange={(e) => onChange({ empresa: e.target.value.toUpperCase() })} />}
             </Campo>
@@ -589,7 +606,24 @@ function ClienteCard({ c, n, dupLote, onChange, onQuitar }) {
                       </label>
                     )}
                   </div>
-                ) : <div className="ev-ag vacia">Sin agencia elegida</div>}
+                ) : c.agenciaLibre ? (
+                  <AvisoAgenciaLibre c={c} bloqueado={bloqueado} err={err} onChange={onChange}
+                    titulo="Agencia fuera de la lista de Shalom"
+                    texto="Se imprimirá tal como está escrita abajo. Revísala antes de aceptar."
+                    onVolver={() => onChange({ agenciaLibre: false, agenciaLibreOk: false })} />
+                ) : (
+                  <div className="ev-ag vacia">
+                    Sin agencia elegida
+                    {!bloqueado && (
+                      <div className="ev-libre">
+                        ⚠ Lo que escribió el cliente no coincide con ninguna agencia de Shalom.
+                        <button className="ev-btn-ghost sm" onClick={() => onChange({ agenciaLibre: true, agenciaLibreOk: true, agenciaOtra: (c.agenciaOtra || c.textoDestino || "").toUpperCase() })}>
+                          🖨 Imprimir igual con lo que escribió el cliente
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {!bloqueado && c.alternativas.length > 0 && (
                   <div className="ev-alts">
@@ -618,10 +652,17 @@ function ClienteCard({ c, n, dupLote, onChange, onQuitar }) {
                 ) : (
                   <button className="ev-btn-ghost sm" onClick={() => onChange({ buscando: true })}>🔍 Buscar otra agencia</button>
                 ))}
+                {!bloqueado && c.agencia && c.confianza !== "alta" && c.confianza !== "manual" && (
+                  <button className="ev-link" onClick={() => onChange({ agencia: null, agenciaLibre: true, agenciaLibreOk: false, buscando: false, agenciaOtra: (c.agenciaOtra || c.textoDestino || "").toUpperCase() })}>
+                    Ninguna coincide: usar lo que escribió el cliente
+                  </button>
+                )}
               </Campo>
             ) : (
               <Campo label="Agencia / lugar de envío *" err={err("agencia") && "Escribe el lugar de envío"}>
-                <input className={"ev-input" + (err("agencia") ? " bad" : "")} value={c.agenciaOtra} disabled={bloqueado} onChange={(e) => onChange({ agenciaOtra: e.target.value })} />
+                <AvisoAgenciaLibre c={c} bloqueado={bloqueado} err={err} onChange={onChange}
+                  titulo={"Envío por " + (c.empresa.trim() || "otra empresa") + " (no es Shalom)"}
+                  texto="Revisa la agencia y el lugar antes de aceptar." />
               </Campo>
             )}
 
@@ -640,6 +681,32 @@ function ClienteCard({ c, n, dupLote, onChange, onQuitar }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// Agencia que NO es de la lista de Shalom: se avisa y se acepta con un clic.
+function AvisoAgenciaLibre({ c, bloqueado, err, onChange, titulo, texto, onVolver }) {
+  return (
+    <div className={"ev-libre-box" + (err("aceptar agencia fuera de Shalom") ? " bad" : "")}>
+      <div className="ev-libre-t">⚠ {titulo}</div>
+      {c.textoDestino && c.empresa !== "SHALOM" && <div className="ev-dest">El cliente escribió: <i>“{c.textoDestino}”</i></div>}
+      <input className={"ev-input" + (err("agencia") ? " bad" : "")} value={c.agenciaOtra} disabled={bloqueado}
+        placeholder="Agencia y lugar de envío"
+        onChange={(e) => onChange({ agenciaOtra: e.target.value.toUpperCase() })} />
+      {!bloqueado && (c.agenciaLibreOk ? (
+        <div className="ev-libre-ok">✓ Aceptada: se registrará e imprimirá así.
+          <button className="ev-link" onClick={() => onChange({ agenciaLibreOk: false })}>Deshacer</button>
+        </div>
+      ) : (
+        <>
+          <div className="ev-libre-txt">{texto}</div>
+          <button className="ev-btn ev-btn-ok ev-libre-btn" disabled={c.agenciaOtra.trim().length < 3} onClick={() => onChange({ agenciaLibreOk: true })}>
+            ✓ Imprimir igual
+          </button>
+        </>
+      ))}
+      {!bloqueado && onVolver && <button className="ev-link" onClick={onVolver}>🔍 Mejor buscar una agencia de Shalom</button>}
     </div>
   );
 }
@@ -795,6 +862,13 @@ const CSS = `
   .ev-ag.conf-media { border-left-color: #f59e0b; }
   .ev-ag.conf-baja { border-left-color: #ef4444; }
   .ev-ag.vacia { color: #b91c1c; font-size: 14px; border-left-color: #ef4444; background: #fef2f2; }
+  .ev-libre { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; color: #78350f; font-size: 13px; }
+  .ev-libre-box { display: flex; flex-direction: column; gap: 8px; background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px; padding: 10px 12px; }
+  .ev-libre-box.bad { border-color: #ef4444; }
+  .ev-libre-t { font-weight: 700; color: #92400e; font-size: 14px; }
+  .ev-libre-txt { font-size: 13px; color: #78350f; }
+  .ev-libre-btn { font-size: 15px; padding: 12px; }
+  .ev-libre-ok { font-size: 13px; font-weight: 600; color: #047857; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .ev-ag-n { font-weight: 700; font-size: 15px; }
   .ev-ag-l { font-size: 12px; color: #666; margin-top: 2px; }
   .ev-ag-d { font-size: 12px; color: #888; margin-top: 4px; line-height: 1.4; }

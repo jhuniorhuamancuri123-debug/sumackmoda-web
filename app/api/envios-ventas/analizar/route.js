@@ -115,7 +115,7 @@ function procesarCliente(x) {
 
   if (!documento) advertencias.push("No se encontró DNI/CE.");
   else if (x.tipo_documento === "DNI" && documento.length !== 8) advertencias.push("El DNI no tiene 8 dígitos.");
-  if (!telefono) advertencias.push("No se encontró celular.");
+  if (!telefono) advertencias.push("No se encontró celular: se registrará e imprimirá NO REGISTRADO.");
 
   let agencia = null;
   let alternativas = [];
